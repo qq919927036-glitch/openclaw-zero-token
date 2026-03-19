@@ -553,7 +553,7 @@ export function buildHelpMessage(cfg?: OpenClawConfig): string {
   lines.push("");
 
   lines.push("Skills");
-  lines.push("  /skill <name> [input]");
+  lines.push("  /skill <name> [input]  |  /skill-lab run <skill>");
 
   lines.push("");
   lines.push("More: /commands for full list");

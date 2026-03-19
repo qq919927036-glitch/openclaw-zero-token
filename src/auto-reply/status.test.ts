@@ -528,6 +528,7 @@ describe("buildHelpMessage", () => {
     } as unknown as OpenClawConfig);
     expect(text).toContain("Skills");
     expect(text).toContain("/skill <name> [input]");
+    expect(text).toContain("/skill-lab run <skill>");
     expect(text).not.toContain("/config");
     expect(text).not.toContain("/debug");
   });
