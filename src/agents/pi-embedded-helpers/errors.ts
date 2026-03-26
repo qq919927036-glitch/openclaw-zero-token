@@ -50,7 +50,9 @@ const OVERLOADED_ERROR_USER_MESSAGE =
 const GENERIC_PROVIDER_PROCESSING_ERROR_USER_MESSAGE =
   "The AI provider failed before returning a specific cause. Please retry.";
 
-function resolveModelErrorDecision(kind: ModelErrorClass): Pick<
+function resolveModelErrorDecision(
+  kind: ModelErrorClass,
+): Pick<
   ModelErrorClassification,
   "cooldownDecision" | "fallbackEligible" | "failoverReason" | "profileFailureReason"
 > {
@@ -131,7 +133,7 @@ function isExplicitOverloadedError(raw: string): boolean {
     return false;
   }
   return (
-    /overloaded_error|\"type\"\\s*:\\s*\"overloaded_error\"/i.test(raw) ||
+    /overloaded_error|"type"\\s*:\\s*"overloaded_error"/i.test(raw) ||
     /\b529\b/.test(raw) ||
     /high demand/i.test(raw) ||
     /\boverloaded\b/i.test(raw) ||
@@ -224,8 +226,7 @@ export function classifyModelErrorMessage(raw: string): ModelErrorClassification
       rawStatus,
       rawType,
       rawRequestId,
-      evidence:
-        rawStatus === 529 ? "http_status" : apiInfo ? "api_payload" : "message_pattern",
+      evidence: rawStatus === 529 ? "http_status" : apiInfo ? "api_payload" : "message_pattern",
     });
   }
   if (isTransientHttpError(trimmed)) {
@@ -372,6 +373,9 @@ export function isLikelyContextOverflowError(errorMessage?: string): boolean {
   }
 
   if (CONTEXT_WINDOW_TOO_SMALL_RE.test(errorMessage)) {
+    return false;
+  }
+  if (isBillingErrorMessage(errorMessage)) {
     return false;
   }
   // Rate limit errors can match the broad CONTEXT_OVERFLOW_HINT_RE pattern
@@ -1195,6 +1199,10 @@ export function classifyFailoverReason(raw: string): FailoverReason | null {
   const reasonFrom402Text = classifyFailoverReasonFrom402Text(raw);
   if (reasonFrom402Text) {
     return reasonFrom402Text;
+  }
+  const messageClassification = classifyModelErrorMessage(raw);
+  if (messageClassification?.rawType === "request_processing_error") {
+    return messageClassification.failoverReason;
   }
   if (isPeriodicUsageLimitErrorMessage(raw)) {
     return isBillingErrorMessage(raw) ? "billing" : "rate_limit";
