@@ -385,6 +385,8 @@ export async function statusCommand(
       .map((entry) => `${entry.key}:${entry.count}`)
       .join(", ");
     const rawStatus = latest?.rawStatus ? `HTTP ${latest.rawStatus}` : null;
+    const rawType = latest?.rawType ? `type=${latest.rawType}` : null;
+    const requestId = latest?.rawRequestId ? `request=${latest.rawRequestId}` : null;
     return warn(
       [
         `${failover.recentCount} recent`,
@@ -393,6 +395,8 @@ export async function statusCommand(
         latest ? `cooldown=${latest.cooldownDecision}` : null,
         latestAge ? `latest ${latestAge}` : null,
         rawStatus,
+        rawType,
+        requestId,
       ]
         .filter(Boolean)
         .join(" · "),

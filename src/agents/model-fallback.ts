@@ -3,6 +3,10 @@ import {
   resolveAgentModelFallbackValues,
   resolveAgentModelPrimaryValue,
 } from "../config/model-input.js";
+import type {
+  SessionModelFailureSignal,
+  SessionModelRecoverySignal,
+} from "../config/sessions/types.js";
 import { createSubsystemLogger } from "../logging/subsystem.js";
 import { sanitizeForLog } from "../terminal/ansi.js";
 import {
@@ -191,6 +195,7 @@ export function buildLatestModelFailureSignal(params: {
     rawStatus: classification.rawStatus ?? latestAttempt.status,
     rawCode: classification.rawCode ?? latestAttempt.code,
     rawType: classification.rawType,
+    rawRequestId: classification.rawRequestId,
     rawMessage: classification.rawMessage,
   };
 }

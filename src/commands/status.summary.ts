@@ -310,6 +310,7 @@ export async function getStatusSummary(
             rawStatus: latestModelFailover.signal.rawStatus,
             rawCode: latestModelFailover.signal.rawCode,
             rawType: latestModelFailover.signal.rawType,
+            rawRequestId: latestModelFailover.signal.rawRequestId,
             primaryRef: `${latestModelFailover.signal.primaryProvider}/${latestModelFailover.signal.primaryModel}`,
             failedRef: `${latestModelFailover.signal.failedProvider}/${latestModelFailover.signal.failedModel}`,
             finalRef:

@@ -47,8 +47,12 @@ export const BILLING_ERROR_USER_MESSAGE = formatBillingErrorMessage();
 const RATE_LIMIT_ERROR_USER_MESSAGE = "⚠️ API rate limit reached. Please try again later.";
 const OVERLOADED_ERROR_USER_MESSAGE =
   "The AI service is temporarily overloaded. Please try again in a moment.";
+const GENERIC_PROVIDER_PROCESSING_ERROR_USER_MESSAGE =
+  "The AI provider failed before returning a specific cause. Please retry.";
 
-function resolveModelErrorDecision(kind: ModelErrorClass): Pick<
+function resolveModelErrorDecision(
+  kind: ModelErrorClass,
+): Pick<
   ModelErrorClassification,
   "cooldownDecision" | "fallbackEligible" | "failoverReason" | "profileFailureReason"
 > {
@@ -129,12 +133,40 @@ function isExplicitOverloadedError(raw: string): boolean {
     return false;
   }
   return (
-    /overloaded_error|\"type\"\\s*:\\s*\"overloaded_error\"/i.test(raw) ||
+    /overloaded_error|"type"\\s*:\\s*"overloaded_error"/i.test(raw) ||
     /\b529\b/.test(raw) ||
     /high demand/i.test(raw) ||
     /\boverloaded\b/i.test(raw) ||
     /\bservice unavailable\b/i.test(raw)
   );
+}
+
+type GenericProcessingErrorInfo = {
+  rawType: "request_processing_error";
+  rawRequestId?: string;
+};
+
+const GENERIC_PROCESSING_ERROR_HEAD_RE = /^an error occurred while processing your request\./i;
+const GENERIC_PROCESSING_ERROR_HINT_RE =
+  /contact us through our help center at help\.openai\.com|retry your request/i;
+const GENERIC_PROCESSING_REQUEST_ID_RE = /\brequest ID\s+([a-z0-9-]+)/i;
+
+function parseGenericProcessingErrorInfo(raw: string): GenericProcessingErrorInfo | null {
+  const trimmed = raw.trim();
+  if (!trimmed || !GENERIC_PROCESSING_ERROR_HEAD_RE.test(trimmed)) {
+    return null;
+  }
+  if (
+    !GENERIC_PROCESSING_ERROR_HINT_RE.test(trimmed) &&
+    !GENERIC_PROCESSING_REQUEST_ID_RE.test(trimmed)
+  ) {
+    return null;
+  }
+  const requestIdMatch = trimmed.match(GENERIC_PROCESSING_REQUEST_ID_RE);
+  return {
+    rawType: "request_processing_error",
+    rawRequestId: requestIdMatch?.[1],
+  };
 }
 
 export function classifyModelErrorMessage(raw: string): ModelErrorClassification | null {
@@ -151,6 +183,17 @@ export function classifyModelErrorMessage(raw: string): ModelErrorClassification
   const rawType = apiInfo?.type;
   const rawRequestId = apiInfo?.requestId;
   const loweredType = rawType?.toLowerCase();
+  const genericProcessing = parseGenericProcessingErrorInfo(trimmed);
+
+  if (genericProcessing) {
+    return buildModelErrorClassification({
+      kind: "transport",
+      rawMessage: trimmed,
+      rawType: genericProcessing.rawType,
+      rawRequestId: genericProcessing.rawRequestId,
+      evidence: "message_pattern",
+    });
+  }
 
   if (rawStatus === 402 || isBillingErrorMessage(trimmed)) {
     return buildModelErrorClassification({
@@ -183,8 +226,7 @@ export function classifyModelErrorMessage(raw: string): ModelErrorClassification
       rawStatus,
       rawType,
       rawRequestId,
-      evidence:
-        rawStatus === 529 ? "http_status" : apiInfo ? "api_payload" : "message_pattern",
+      evidence: rawStatus === 529 ? "http_status" : apiInfo ? "api_payload" : "message_pattern",
     });
   }
   if (isTransientHttpError(trimmed)) {
@@ -331,6 +373,9 @@ export function isLikelyContextOverflowError(errorMessage?: string): boolean {
   }
 
   if (CONTEXT_WINDOW_TOO_SMALL_RE.test(errorMessage)) {
+    return false;
+  }
+  if (isBillingErrorMessage(errorMessage)) {
     return false;
   }
   // Rate limit errors can match the broad CONTEXT_OVERFLOW_HINT_RE pattern
@@ -795,6 +840,14 @@ export function formatRawAssistantErrorForUi(raw?: string): string {
     return "LLM request failed with an unknown error.";
   }
 
+  const genericProcessing = parseGenericProcessingErrorInfo(trimmed);
+  if (genericProcessing) {
+    const requestId = genericProcessing.rawRequestId
+      ? ` (request_id: ${genericProcessing.rawRequestId})`
+      : "";
+    return `${GENERIC_PROVIDER_PROCESSING_ERROR_USER_MESSAGE}${requestId}`;
+  }
+
   const leadingStatus = extractLeadingHttpStatus(trimmed);
   if (leadingStatus && isCloudflareOrHtmlErrorPage(trimmed)) {
     return `The AI service is temporarily unavailable (HTTP ${leadingStatus.code}). Please try again in a moment.`;
@@ -890,6 +943,13 @@ export function formatAssistantErrorText(
     return transientCopy;
   }
 
+  const genericProviderCopy = parseGenericProcessingErrorInfo(raw)
+    ? formatRawAssistantErrorForUi(raw)
+    : undefined;
+  if (genericProviderCopy) {
+    return genericProviderCopy;
+  }
+
   if (isTimeoutErrorMessage(raw)) {
     return "LLM request timed out.";
   }
@@ -942,6 +1002,10 @@ export function sanitizeUserFacingText(text: string, opts?: { errorContext?: boo
     }
 
     if (isRawApiErrorPayload(trimmed) || isLikelyHttpErrorText(trimmed)) {
+      return formatRawAssistantErrorForUi(trimmed);
+    }
+
+    if (parseGenericProcessingErrorInfo(trimmed)) {
       return formatRawAssistantErrorForUi(trimmed);
     }
 
@@ -1135,6 +1199,10 @@ export function classifyFailoverReason(raw: string): FailoverReason | null {
   const reasonFrom402Text = classifyFailoverReasonFrom402Text(raw);
   if (reasonFrom402Text) {
     return reasonFrom402Text;
+  }
+  const messageClassification = classifyModelErrorMessage(raw);
+  if (messageClassification?.rawType === "request_processing_error") {
+    return messageClassification.failoverReason;
   }
   if (isPeriodicUsageLimitErrorMessage(raw)) {
     return isBillingErrorMessage(raw) ? "billing" : "rate_limit";

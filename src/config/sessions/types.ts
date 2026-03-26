@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { Skill } from "@mariozechner/pi-coding-agent";
+import type { FailoverReason, ModelErrorClass } from "../../agents/pi-embedded-helpers/types.js";
 import type { ChatType } from "../../channels/chat-type.js";
 import type { ChannelId } from "../../channels/plugins/types.js";
 import type { DeliveryContext } from "../../utils/delivery-context.js";
@@ -51,6 +52,7 @@ export type SessionModelFailureSignal = {
   rawStatus?: number;
   rawCode?: string;
   rawType?: string;
+  rawRequestId?: string;
   rawMessage: string;
 };
 
@@ -383,8 +385,7 @@ export const SESSION_TASK_TEXT_SOURCE_VALUES = [
   "node_request",
 ] as const;
 
-export type SessionTaskTextSource =
-  | (typeof SESSION_TASK_TEXT_SOURCE_VALUES)[number];
+export type SessionTaskTextSource = (typeof SESSION_TASK_TEXT_SOURCE_VALUES)[number];
 
 export type SessionStartupAdvisory = {
   mode: "advisory";
