@@ -8,6 +8,7 @@ import { ensureOpenClawCliOnPath } from "../infra/path-env.js";
 import { assertSupportedRuntime } from "../infra/runtime-guard.js";
 import { installUnhandledRejectionHandler } from "../infra/unhandled-rejections.js";
 import { enableConsoleCapture } from "../logging.js";
+import { routeLogsToStderr } from "../logging/console.js";
 import { getCommandPathWithRootOptions, getPrimaryCommand, hasHelpOrVersion } from "./argv.js";
 import { applyCliProfileEnv, parseCliProfileArgs } from "./profile.js";
 import { tryRouteCli } from "./route.js";
@@ -81,7 +82,10 @@ export async function runCli(argv: string[] = process.argv) {
     applyCliProfileEnv({ profile: parsedProfile.profile });
   }
   normalizedArgv = parsedProfile.argv;
-
+  const jsonMode = normalizedArgv.includes("--json");
+  if (jsonMode) {
+    process.env.OPENCLAW_JSON_STDOUT = "1";
+  }
   loadDotEnv({ quiet: true });
   normalizeEnv();
   if (shouldEnsureCliPath(normalizedArgv)) {
@@ -90,6 +94,12 @@ export async function runCli(argv: string[] = process.argv) {
 
   // Enforce the minimum supported runtime before doing any work.
   assertSupportedRuntime();
+
+  if (jsonMode) {
+    // Keep stdout clean for structured consumers while still allowing the
+    // command's own JSON payloads to write directly to stdout via runtime.log.
+    routeLogsToStderr();
+  }
 
   try {
     if (await tryRouteCli(normalizedArgv)) {
