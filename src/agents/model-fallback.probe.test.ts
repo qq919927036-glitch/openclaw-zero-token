@@ -441,7 +441,7 @@ describe("runWithModelFallback – probe logic", () => {
         fallbacksOverride: [],
         run,
       }),
-    ).rejects.toThrow("All models failed");
+    ).rejects.toThrow("Provider openai is in cooldown");
 
     expect(run).not.toHaveBeenCalled();
   });

@@ -1,4 +1,7 @@
-import type { FailoverReason } from "./pi-embedded-helpers.js";
+import type {
+  FailoverReason,
+  ModelErrorClassification,
+} from "./pi-embedded-helpers.js";
 
 export type ModelCandidate = {
   provider: string;
@@ -12,4 +15,5 @@ export type FallbackAttempt = {
   reason?: FailoverReason;
   status?: number;
   code?: string;
+  classification?: ModelErrorClassification;
 };

@@ -30,6 +30,42 @@ function createDefaultSessionStoreEntry() {
   };
 }
 
+function createRecoverableCooldownSignal(overrides: Record<string, unknown> = {}) {
+  return {
+    kind: "recoverable_primary_cooldown",
+    at: Date.now() - 60_000,
+    primaryProvider: "cliproxyapi",
+    primaryModel: "claude-sonnet-4-6",
+    fallbackProvider: "kangaroom",
+    fallbackModel: "gpt-5.4",
+    primaryReason: "rate_limit",
+    primaryAttemptCount: 1,
+    primaryError: "429 All credentials for model claude-sonnet-4-6 are cooling down",
+    ...overrides,
+  };
+}
+
+function createModelFailoverSignal(overrides: Record<string, unknown> = {}) {
+  return {
+    kind: "model_failover",
+    at: Date.now() - 60_000,
+    primaryProvider: "cliproxyapi",
+    primaryModel: "claude-sonnet-4-6",
+    finalProvider: "kangaroom",
+    finalModel: "gpt-5.4",
+    failedProvider: "cliproxyapi",
+    failedModel: "claude-sonnet-4-6",
+    attemptCount: 1,
+    normalizedClass: "transport",
+    normalizedReason: "timeout",
+    cooldownDecision: "none",
+    fallbackEligible: true,
+    rawStatus: 503,
+    rawMessage: "503 Service Unavailable",
+    ...overrides,
+  };
+}
+
 function createUnknownUsageSessionStore() {
   return {
     "+1000": {
@@ -470,6 +506,99 @@ describe("statusCommand", () => {
           line.includes("openclaw --profile isolated status --all"),
       ),
     ).toBe(true);
+  });
+
+  it("includes recoverable primary cooldown telemetry in JSON output", async () => {
+    const originalLoadSessionStore = mocks.loadSessionStore.getMockImplementation();
+    mocks.loadSessionStore.mockReturnValue({
+      "+1000": {
+        ...createDefaultSessionStoreEntry(),
+        lastModelRecoverySignal: createRecoverableCooldownSignal(),
+      },
+    });
+
+    runtimeLogMock.mockClear();
+    await statusCommand({ json: true }, runtime as never);
+    const payload = JSON.parse(String(runtimeLogMock.mock.calls.at(-1)?.[0]));
+    expect(payload.modelRecovery.recoverablePrimaryCooldownRecentCount).toBe(1);
+    expect(payload.modelRecovery.latestRecoverablePrimaryCooldown.primaryRef).toBe(
+      "cliproxyapi/claude-sonnet-4-6",
+    );
+    expect(payload.modelRecovery.latestRecoverablePrimaryCooldown.fallbackRef).toBe(
+      "kangaroom/gpt-5.4",
+    );
+
+    if (originalLoadSessionStore) {
+      mocks.loadSessionStore.mockImplementation(originalLoadSessionStore);
+    }
+  });
+
+  it("includes model failover telemetry in JSON output", async () => {
+    const originalLoadSessionStore = mocks.loadSessionStore.getMockImplementation();
+    mocks.loadSessionStore.mockReturnValue({
+      "+1000": {
+        ...createDefaultSessionStoreEntry(),
+        lastModelFailureSignal: createModelFailoverSignal(),
+      },
+    });
+
+    runtimeLogMock.mockClear();
+    await statusCommand({ json: true }, runtime as never);
+    const payload = JSON.parse(String(runtimeLogMock.mock.calls.at(-1)?.[0]));
+    expect(payload.modelFailover.recentCount).toBe(1);
+    expect(payload.modelFailover.byClass).toEqual([{ key: "transport", count: 1 }]);
+    expect(payload.modelFailover.latest.normalizedClass).toBe("transport");
+    expect(payload.modelFailover.latest.cooldownDecision).toBe("none");
+    expect(payload.modelFailover.latest.rawStatus).toBe(503);
+
+    if (originalLoadSessionStore) {
+      mocks.loadSessionStore.mockImplementation(originalLoadSessionStore);
+    }
+  });
+
+  it("prints a model recovery overview row when primary cooldown was recovered", async () => {
+    const originalLoadSessionStore = mocks.loadSessionStore.getMockImplementation();
+    mocks.loadSessionStore.mockReturnValue({
+      "+1000": {
+        ...createDefaultSessionStoreEntry(),
+        lastModelRecoverySignal: createRecoverableCooldownSignal(),
+      },
+    });
+
+    runtimeLogMock.mockClear();
+    await statusCommand({}, runtime as never);
+    const logs = runtimeLogMock.mock.calls.map((c: unknown[]) => String(c[0]));
+    const rendered = logs.join("\n");
+    expect(logs.some((line) => line.includes("Model recovery"))).toBe(true);
+    expect(rendered.includes("primary cooldown recovered")).toBe(true);
+    expect(rendered.includes("cliproxyapi/claude-sonnet-4-6")).toBe(true);
+    expect(rendered.includes("gpt-5.4")).toBe(true);
+
+    if (originalLoadSessionStore) {
+      mocks.loadSessionStore.mockImplementation(originalLoadSessionStore);
+    }
+  });
+
+  it("prints a model failover overview row when recent provider transport errors exist", async () => {
+    const originalLoadSessionStore = mocks.loadSessionStore.getMockImplementation();
+    mocks.loadSessionStore.mockReturnValue({
+      "+1000": {
+        ...createDefaultSessionStoreEntry(),
+        lastModelFailureSignal: createModelFailoverSignal(),
+      },
+    });
+
+    runtimeLogMock.mockClear();
+    await statusCommand({}, runtime as never);
+    const rendered = runtimeLogMock.mock.calls.map((c: unknown[]) => String(c[0])).join("\n");
+    expect(rendered.includes("Model failover")).toBe(true);
+    expect(rendered.includes("transport")).toBe(true);
+    expect(rendered.includes("cooldown=none")).toBe(true);
+    expect(rendered.includes("HTTP 503")).toBe(true);
+
+    if (originalLoadSessionStore) {
+      mocks.loadSessionStore.mockImplementation(originalLoadSessionStore);
+    }
   });
 
   it("shows gateway auth when reachable", async () => {

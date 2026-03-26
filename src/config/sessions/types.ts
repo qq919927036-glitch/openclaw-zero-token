@@ -22,6 +22,38 @@ export type SessionOrigin = {
   threadId?: string | number;
 };
 
+export type SessionModelRecoverySignal = {
+  kind: "recoverable_primary_cooldown";
+  at: number;
+  primaryProvider: string;
+  primaryModel: string;
+  fallbackProvider: string;
+  fallbackModel: string;
+  primaryReason: "rate_limit";
+  primaryAttemptCount: number;
+  primaryError: string;
+};
+
+export type SessionModelFailureSignal = {
+  kind: "model_failover";
+  at: number;
+  primaryProvider: string;
+  primaryModel: string;
+  finalProvider?: string;
+  finalModel?: string;
+  failedProvider: string;
+  failedModel: string;
+  attemptCount: number;
+  normalizedClass: ModelErrorClass;
+  normalizedReason: FailoverReason;
+  cooldownDecision: "none" | "cooldown" | "disable";
+  fallbackEligible: boolean;
+  rawStatus?: number;
+  rawCode?: string;
+  rawType?: string;
+  rawMessage: string;
+};
+
 export type SessionAcpIdentitySource = "ensure" | "status" | "event";
 
 export type SessionAcpIdentityState = "pending" | "resolved";
@@ -135,6 +167,8 @@ export type SessionEntry = {
   cacheWrite?: number;
   modelProvider?: string;
   model?: string;
+  lastModelRecoverySignal?: SessionModelRecoverySignal;
+  lastModelFailureSignal?: SessionModelFailureSignal;
   /**
    * Last selected/runtime model pair for which a fallback notice was emitted.
    * Used to avoid repeating the same fallback notice every turn.

@@ -356,6 +356,48 @@ export async function statusCommand(
     summary.sessions.paths.length > 1
       ? `${summary.sessions.paths.length} stores`
       : (summary.sessions.paths[0] ?? "unknown");
+  const modelRecoveryValue = (() => {
+    const recovery = summary.modelRecovery;
+    if (!recovery || recovery.recoverablePrimaryCooldownRecentCount === 0) {
+      return muted("none");
+    }
+    const latest = recovery.latestRecoverablePrimaryCooldown;
+    const latestAge = latest ? formatTimeAgo(Date.now() - latest.at) : null;
+    return warn(
+      [
+        `primary cooldown recovered ${recovery.recoverablePrimaryCooldownRecentCount} recent`,
+        latestAge ? `latest ${latestAge}` : null,
+        latest ? `${latest.primaryRef} -> ${latest.fallbackRef}` : null,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    );
+  })();
+  const modelFailoverValue = (() => {
+    const failover = summary.modelFailover;
+    if (!failover || failover.recentCount === 0) {
+      return muted("none");
+    }
+    const latest = failover.latest;
+    const latestAge = latest ? formatTimeAgo(Date.now() - latest.at) : null;
+    const buckets = failover.byClass
+      .slice(0, 3)
+      .map((entry) => `${entry.key}:${entry.count}`)
+      .join(", ");
+    const rawStatus = latest?.rawStatus ? `HTTP ${latest.rawStatus}` : null;
+    return warn(
+      [
+        `${failover.recentCount} recent`,
+        buckets || null,
+        latest ? `${latest.normalizedClass}/${latest.normalizedReason}` : null,
+        latest ? `cooldown=${latest.cooldownDecision}` : null,
+        latestAge ? `latest ${latestAge}` : null,
+        rawStatus,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    );
+  })();
 
   const memoryValue = (() => {
     if (!memoryPlugin.enabled) {
@@ -431,6 +473,8 @@ export async function statusCommand(
     { Item: "Gateway service", Value: daemonValue },
     { Item: "Node service", Value: nodeDaemonValue },
     { Item: "Agents", Value: agentsValue },
+    { Item: "Model recovery", Value: modelRecoveryValue },
+    { Item: "Model failover", Value: modelFailoverValue },
     { Item: "Memory", Value: memoryValue },
     { Item: "Probes", Value: probesValue },
     { Item: "Events", Value: eventsValue },
