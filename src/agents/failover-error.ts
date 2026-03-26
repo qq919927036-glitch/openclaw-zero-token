@@ -4,8 +4,8 @@ import {
   classifyFailoverReasonFromHttpStatus,
   classifyModelErrorMessage,
   isTimeoutErrorMessage,
-} from "./pi-embedded-helpers.js";
-import type { FailoverReason, ModelErrorClassification } from "./pi-embedded-helpers.js";
+} from "./pi-embedded-helpers/errors.js";
+import type { FailoverReason, ModelErrorClassification } from "./pi-embedded-helpers/types.js";
 
 const ABORT_TIMEOUT_RE = /request was aborted|request aborted/i;
 
