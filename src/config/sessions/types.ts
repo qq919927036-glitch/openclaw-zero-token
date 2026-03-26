@@ -51,6 +51,7 @@ export type SessionModelFailureSignal = {
   rawStatus?: number;
   rawCode?: string;
   rawType?: string;
+  rawRequestId?: string;
   rawMessage: string;
 };
 

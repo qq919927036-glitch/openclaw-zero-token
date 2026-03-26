@@ -79,6 +79,7 @@ export type StatusSummary = {
       rawStatus?: number;
       rawCode?: string;
       rawType?: string;
+      rawRequestId?: string;
       primaryRef: string;
       failedRef: string;
       finalRef?: string;

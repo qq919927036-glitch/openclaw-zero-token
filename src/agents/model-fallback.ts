@@ -191,6 +191,7 @@ export function buildLatestModelFailureSignal(params: {
     rawStatus: classification.rawStatus ?? latestAttempt.status,
     rawCode: classification.rawCode ?? latestAttempt.code,
     rawType: classification.rawType,
+    rawRequestId: classification.rawRequestId,
     rawMessage: classification.rawMessage,
   };
 }

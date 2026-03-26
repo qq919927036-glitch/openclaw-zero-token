@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   classifyFailoverReason,
   classifyFailoverReasonFromHttpStatus,
+  classifyModelErrorMessage,
   isAuthErrorMessage,
   isAuthPermanentErrorMessage,
   isBillingErrorMessage,
@@ -796,5 +797,18 @@ describe("classifyFailoverReason", () => {
         '{"type":"error","error":{"type":"api_error","message":"Internal server error"}}',
       ),
     ).toBe("timeout");
+  });
+  it("classifies generic provider processing errors as transport and preserves request_id", () => {
+    const raw =
+      "An error occurred while processing your request. You can retry your request, or contact us through our help center at help.openai.com if the error persists. Please include the request ID 22b92194-6a64-4988-8306-751d092517bd in your message.";
+    expect(classifyFailoverReason(raw)).toBe("timeout");
+    expect(classifyModelErrorMessage(raw)).toMatchObject({
+      class: "transport",
+      failoverReason: "timeout",
+      rawType: "request_processing_error",
+      rawRequestId: "22b92194-6a64-4988-8306-751d092517bd",
+      cooldownDecision: "none",
+      fallbackEligible: true,
+    });
   });
 });

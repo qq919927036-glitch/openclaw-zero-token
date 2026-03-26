@@ -576,7 +576,40 @@ describe("runWithModelFallback", () => {
       cooldownDecision: "none",
       fallbackEligible: true,
       rawStatus: 503,
+      rawRequestId: undefined,
       rawMessage: "503 Service Unavailable",
     });
+  });
+
+  it("keeps rawRequestId on the latest model failure signal when classification exposes it", () => {
+    const signal = buildLatestModelFailureSignal({
+      primaryProvider: "openai",
+      primaryModel: "gpt-5.4",
+      finalProvider: "kangaroom",
+      finalModel: "gpt-5.4-mini",
+      attempts: [
+        {
+          provider: "openai",
+          model: "gpt-5.4",
+          error:
+            "An error occurred while processing your request. You can retry your request, or contact us through our help center at help.openai.com if the error persists. Please include the request ID 22b92194-6a64-4988-8306-751d092517bd in your message.",
+          reason: "timeout",
+          classification: {
+            class: "transport",
+            failoverReason: "timeout",
+            rawMessage:
+              "An error occurred while processing your request. You can retry your request, or contact us through our help center at help.openai.com if the error persists. Please include the request ID 22b92194-6a64-4988-8306-751d092517bd in your message.",
+            rawType: "request_processing_error",
+            rawRequestId: "22b92194-6a64-4988-8306-751d092517bd",
+            cooldownDecision: "none",
+            fallbackEligible: true,
+          },
+        },
+      ],
+      at: 123,
+    });
+
+    expect(signal?.rawRequestId).toBe("22b92194-6a64-4988-8306-751d092517bd");
+    expect(signal?.rawType).toBe("request_processing_error");
   });
 });

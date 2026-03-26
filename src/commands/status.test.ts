@@ -556,6 +556,33 @@ describe("statusCommand", () => {
     }
   });
 
+  it("includes generic provider processing request ids in model failover JSON output", async () => {
+    const originalLoadSessionStore = mocks.loadSessionStore.getMockImplementation();
+    mocks.loadSessionStore.mockReturnValue({
+      "+1000": {
+        ...createDefaultSessionStoreEntry(),
+        lastModelFailureSignal: createModelFailoverSignal({
+          rawType: "request_processing_error",
+          rawRequestId: "22b92194-6a64-4988-8306-751d092517bd",
+          rawMessage:
+            "An error occurred while processing your request. You can retry your request, or contact us through our help center at help.openai.com if the error persists. Please include the request ID 22b92194-6a64-4988-8306-751d092517bd in your message.",
+        }),
+      },
+    });
+
+    runtimeLogMock.mockClear();
+    await statusCommand({ json: true }, runtime as never);
+    const payload = JSON.parse(String(runtimeLogMock.mock.calls.at(-1)?.[0]));
+    expect(payload.modelFailover.latest.rawType).toBe("request_processing_error");
+    expect(payload.modelFailover.latest.rawRequestId).toBe(
+      "22b92194-6a64-4988-8306-751d092517bd",
+    );
+
+    if (originalLoadSessionStore) {
+      mocks.loadSessionStore.mockImplementation(originalLoadSessionStore);
+    }
+  });
+
   it("prints a model recovery overview row when primary cooldown was recovered", async () => {
     const originalLoadSessionStore = mocks.loadSessionStore.getMockImplementation();
     mocks.loadSessionStore.mockReturnValue({
@@ -595,6 +622,31 @@ describe("statusCommand", () => {
     expect(rendered.includes("transport")).toBe(true);
     expect(rendered.includes("cooldown=none")).toBe(true);
     expect(rendered.includes("HTTP 503")).toBe(true);
+
+    if (originalLoadSessionStore) {
+      mocks.loadSessionStore.mockImplementation(originalLoadSessionStore);
+    }
+  });
+
+  it("prints request_processing_error request ids in the model failover overview row", async () => {
+    const originalLoadSessionStore = mocks.loadSessionStore.getMockImplementation();
+    mocks.loadSessionStore.mockReturnValue({
+      "+1000": {
+        ...createDefaultSessionStoreEntry(),
+        lastModelFailureSignal: createModelFailoverSignal({
+          rawType: "request_processing_error",
+          rawRequestId: "22b92194-6a64-4988-8306-751d092517bd",
+          rawMessage:
+            "An error occurred while processing your request. You can retry your request, or contact us through our help center at help.openai.com if the error persists. Please include the request ID 22b92194-6a64-4988-8306-751d092517bd in your message.",
+        }),
+      },
+    });
+
+    runtimeLogMock.mockClear();
+    await statusCommand({}, runtime as never);
+    const rendered = runtimeLogMock.mock.calls.map((c: unknown[]) => String(c[0])).join("\n");
+    expect(rendered.includes("type=request_processing_error")).toBe(true);
+    expect(rendered.includes("request=22b92194-6a64-4988-8306-751d092517bd")).toBe(true);
 
     if (originalLoadSessionStore) {
       mocks.loadSessionStore.mockImplementation(originalLoadSessionStore);

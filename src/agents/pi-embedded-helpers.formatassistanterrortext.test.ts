@@ -74,6 +74,14 @@ describe("formatAssistantErrorText", () => {
     );
     expect(formatAssistantErrorText(msg)).toBe("LLM error server_error: Something exploded");
   });
+  it("rewrites generic provider processing errors into a stable hint with request_id", () => {
+    const msg = makeAssistantError(
+      "An error occurred while processing your request. You can retry your request, or contact us through our help center at help.openai.com if the error persists. Please include the request ID 22b92194-6a64-4988-8306-751d092517bd in your message.",
+    );
+    expect(formatAssistantErrorText(msg)).toBe(
+      "The AI provider failed before returning a specific cause. Please retry. (request_id: 22b92194-6a64-4988-8306-751d092517bd)",
+    );
+  });
   it("returns a friendly billing message for credit balance errors", () => {
     const msg = makeAssistantError("Your credit balance is too low to access the Anthropic API.");
     const result = formatAssistantErrorText(msg);
@@ -150,6 +158,16 @@ describe("formatRawAssistantErrorForUi", () => {
 
     expect(formatRawAssistantErrorForUi(htmlError)).toBe(
       "The AI service is temporarily unavailable (HTTP 521). Please try again in a moment.",
+    );
+  });
+
+  it("formats generic provider processing errors with request_id", () => {
+    expect(
+      formatRawAssistantErrorForUi(
+        "An error occurred while processing your request. You can retry your request, or contact us through our help center at help.openai.com if the error persists. Please include the request ID 22b92194-6a64-4988-8306-751d092517bd in your message.",
+      ),
+    ).toBe(
+      "The AI provider failed before returning a specific cause. Please retry. (request_id: 22b92194-6a64-4988-8306-751d092517bd)",
     );
   });
 });
