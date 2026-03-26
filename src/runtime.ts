@@ -1,3 +1,4 @@
+import util from "node:util";
 import { clearActiveProgressLine } from "./terminal/progress-line.js";
 import { restoreTerminalState } from "./terminal/restore.js";
 
@@ -18,6 +19,14 @@ function shouldEmitRuntimeLog(env: NodeJS.ProcessEnv = process.env): boolean {
   return typeof maybeMockedLog.mock === "object";
 }
 
+function shouldWriteRuntimeLogDirectly(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.OPENCLAW_JSON_STDOUT === "1";
+}
+
+function writeDirect(stream: NodeJS.WriteStream, args: unknown[]): void {
+  stream.write(`${util.format(...args)}\n`);
+}
+
 function createRuntimeIo(): Pick<RuntimeEnv, "log" | "error"> {
   return {
     log: (...args: Parameters<typeof console.log>) => {
@@ -25,10 +34,18 @@ function createRuntimeIo(): Pick<RuntimeEnv, "log" | "error"> {
         return;
       }
       clearActiveProgressLine();
+      if (shouldWriteRuntimeLogDirectly()) {
+        writeDirect(process.stdout, args);
+        return;
+      }
       console.log(...args);
     },
     error: (...args: Parameters<typeof console.error>) => {
       clearActiveProgressLine();
+      if (shouldWriteRuntimeLogDirectly()) {
+        writeDirect(process.stderr, args);
+        return;
+      }
       console.error(...args);
     },
   };
