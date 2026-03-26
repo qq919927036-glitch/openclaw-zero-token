@@ -8,6 +8,8 @@ import {
   mergeSessionEntry,
   setSessionRuntimeModel,
   type SessionEntry,
+  type SessionModelFailureSignal,
+  type SessionModelRecoverySignal,
   updateSessionStore,
 } from "../../config/sessions.js";
 
@@ -26,6 +28,8 @@ export async function updateSessionStoreAfterAgentRun(params: {
   defaultModel: string;
   fallbackProvider?: string;
   fallbackModel?: string;
+  modelRecoverySignal?: SessionModelRecoverySignal;
+  modelFailureSignal?: SessionModelFailureSignal;
   result: RunResult;
 }) {
   const {
@@ -38,6 +42,8 @@ export async function updateSessionStoreAfterAgentRun(params: {
     defaultModel,
     fallbackProvider,
     fallbackModel,
+    modelRecoverySignal,
+    modelFailureSignal,
     result,
   } = params;
 
@@ -63,6 +69,8 @@ export async function updateSessionStoreAfterAgentRun(params: {
     ...entry,
     sessionId,
     updatedAt: Date.now(),
+    lastModelRecoverySignal: modelRecoverySignal ?? entry.lastModelRecoverySignal,
+    lastModelFailureSignal: modelFailureSignal ?? entry.lastModelFailureSignal,
     contextTokens,
   };
   setSessionRuntimeModel(next, {

@@ -1,3 +1,8 @@
+import type {
+  SessionModelFailureSignal,
+  SessionModelRecoverySignal,
+} from "../config/sessions/types.js";
+import type { ModelErrorClass } from "../agents/pi-embedded-helpers.js";
 import type { ChannelId } from "../channels/plugins/types.js";
 
 export type SessionStatus = {
@@ -23,6 +28,8 @@ export type SessionStatus = {
   percentUsed: number | null;
   model: string | null;
   contextTokens: number | null;
+  lastModelRecoverySignal?: SessionModelRecoverySignal;
+  lastModelFailureSignal?: SessionModelFailureSignal;
   flags: string[];
 };
 
@@ -46,6 +53,37 @@ export type StatusSummary = {
   };
   channelSummary: string[];
   queuedSystemEvents: string[];
+  modelRecovery: {
+    recentWindowMs: number;
+    recoverablePrimaryCooldownRecentCount: number;
+    latestRecoverablePrimaryCooldown?: {
+      at: number;
+      sessionKey: string;
+      agentId?: string;
+      primaryRef: string;
+      fallbackRef: string;
+    };
+  };
+  modelFailover: {
+    recentWindowMs: number;
+    recentCount: number;
+    byClass: Array<{ key: ModelErrorClass; count: number }>;
+    latest?: {
+      at: number;
+      sessionKey: string;
+      agentId?: string;
+      normalizedClass: ModelErrorClass;
+      normalizedReason: string;
+      cooldownDecision: "none" | "cooldown" | "disable";
+      fallbackEligible: boolean;
+      rawStatus?: number;
+      rawCode?: string;
+      rawType?: string;
+      primaryRef: string;
+      failedRef: string;
+      finalRef?: string;
+    };
+  };
   sessions: {
     paths: string[];
     count: number;

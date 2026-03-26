@@ -13,7 +13,12 @@ import {
   isTimeoutErrorMessage,
   matchesFormatErrorPattern,
 } from "./failover-matches.js";
-import type { FailoverReason } from "./types.js";
+import type {
+  FailoverReason,
+  ModelErrorClass,
+  ModelErrorClassification,
+  ModelErrorEvidence,
+} from "./types.js";
 
 export {
   isAuthErrorMessage,
@@ -42,6 +47,193 @@ export const BILLING_ERROR_USER_MESSAGE = formatBillingErrorMessage();
 const RATE_LIMIT_ERROR_USER_MESSAGE = "⚠️ API rate limit reached. Please try again later.";
 const OVERLOADED_ERROR_USER_MESSAGE =
   "The AI service is temporarily overloaded. Please try again in a moment.";
+
+function resolveModelErrorDecision(kind: ModelErrorClass): Pick<
+  ModelErrorClassification,
+  "cooldownDecision" | "fallbackEligible" | "failoverReason" | "profileFailureReason"
+> {
+  switch (kind) {
+    case "rate_limit":
+      return {
+        cooldownDecision: "cooldown",
+        fallbackEligible: true,
+        failoverReason: "rate_limit",
+        profileFailureReason: "rate_limit",
+      };
+    case "billing":
+      return {
+        cooldownDecision: "disable",
+        fallbackEligible: true,
+        failoverReason: "billing",
+        profileFailureReason: "billing",
+      };
+    case "auth":
+      return {
+        cooldownDecision: "cooldown",
+        fallbackEligible: true,
+        failoverReason: "auth",
+        profileFailureReason: "auth",
+      };
+    case "timeout":
+      return {
+        cooldownDecision: "cooldown",
+        fallbackEligible: true,
+        failoverReason: "timeout",
+        profileFailureReason: "timeout",
+      };
+    case "format":
+      return {
+        cooldownDecision: "none",
+        fallbackEligible: true,
+        failoverReason: "format",
+      };
+    case "overloaded":
+    case "transport":
+      return {
+        cooldownDecision: "none",
+        fallbackEligible: true,
+        failoverReason: "timeout",
+      };
+    default:
+      return {
+        cooldownDecision: "none",
+        fallbackEligible: false,
+        failoverReason: "unknown",
+      };
+  }
+}
+
+function buildModelErrorClassification(params: {
+  kind: ModelErrorClass;
+  rawMessage: string;
+  rawStatus?: number;
+  rawCode?: string;
+  rawType?: string;
+  rawRequestId?: string;
+  evidence: ModelErrorEvidence;
+}): ModelErrorClassification {
+  return {
+    class: params.kind,
+    rawMessage: params.rawMessage,
+    rawStatus: params.rawStatus,
+    rawCode: params.rawCode,
+    rawType: params.rawType,
+    rawRequestId: params.rawRequestId,
+    evidence: params.evidence,
+    ...resolveModelErrorDecision(params.kind),
+  };
+}
+
+function isExplicitOverloadedError(raw: string): boolean {
+  if (!raw) {
+    return false;
+  }
+  return (
+    /overloaded_error|\"type\"\\s*:\\s*\"overloaded_error\"/i.test(raw) ||
+    /\b529\b/.test(raw) ||
+    /high demand/i.test(raw) ||
+    /\boverloaded\b/i.test(raw) ||
+    /\bservice unavailable\b/i.test(raw)
+  );
+}
+
+export function classifyModelErrorMessage(raw: string): ModelErrorClassification | null {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  const apiInfo = parseApiErrorInfo(trimmed);
+  const rawStatus =
+    apiInfo?.httpCode && /^\d+$/.test(apiInfo.httpCode)
+      ? Number.parseInt(apiInfo.httpCode, 10)
+      : undefined;
+  const rawType = apiInfo?.type;
+  const rawRequestId = apiInfo?.requestId;
+  const loweredType = rawType?.toLowerCase();
+
+  if (rawStatus === 402 || isBillingErrorMessage(trimmed)) {
+    return buildModelErrorClassification({
+      kind: "billing",
+      rawMessage: trimmed,
+      rawStatus,
+      rawType,
+      rawRequestId,
+      evidence: rawStatus === 402 ? "http_status" : apiInfo ? "api_payload" : "message_pattern",
+    });
+  }
+  if (rawStatus === 429 || isRateLimitErrorMessage(trimmed)) {
+    return buildModelErrorClassification({
+      kind: "rate_limit",
+      rawMessage: trimmed,
+      rawStatus,
+      rawType,
+      rawRequestId,
+      evidence: rawStatus === 429 ? "http_status" : apiInfo ? "api_payload" : "message_pattern",
+    });
+  }
+  if (
+    rawStatus === 529 ||
+    loweredType === "overloaded_error" ||
+    isExplicitOverloadedError(trimmed)
+  ) {
+    return buildModelErrorClassification({
+      kind: "overloaded",
+      rawMessage: trimmed,
+      rawStatus,
+      rawType,
+      rawRequestId,
+      evidence:
+        rawStatus === 529 ? "http_status" : apiInfo ? "api_payload" : "message_pattern",
+    });
+  }
+  if (isTransientHttpError(trimmed)) {
+    return buildModelErrorClassification({
+      kind: "transport",
+      rawMessage: trimmed,
+      rawStatus,
+      rawType,
+      rawRequestId,
+      evidence: rawStatus ? "http_status" : apiInfo ? "api_payload" : "message_pattern",
+    });
+  }
+  if (rawStatus === 401 || rawStatus === 403 || isAuthErrorMessage(trimmed)) {
+    return buildModelErrorClassification({
+      kind: "auth",
+      rawMessage: trimmed,
+      rawStatus,
+      rawType,
+      rawRequestId,
+      evidence:
+        rawStatus === 401 || rawStatus === 403
+          ? "http_status"
+          : apiInfo
+            ? "api_payload"
+            : "message_pattern",
+    });
+  }
+  if (rawStatus === 400 || isCloudCodeAssistFormatError(trimmed)) {
+    return buildModelErrorClassification({
+      kind: "format",
+      rawMessage: trimmed,
+      rawStatus,
+      rawType,
+      rawRequestId,
+      evidence: rawStatus === 400 ? "http_status" : apiInfo ? "api_payload" : "message_pattern",
+    });
+  }
+  if (rawStatus === 408 || isTimeoutErrorMessage(trimmed)) {
+    return buildModelErrorClassification({
+      kind: "timeout",
+      rawMessage: trimmed,
+      rawStatus,
+      rawType,
+      rawRequestId,
+      evidence: rawStatus === 408 ? "http_status" : apiInfo ? "api_payload" : "message_pattern",
+    });
+  }
+  return null;
+}
 
 function formatRateLimitOrOverloadedErrorCopy(raw: string): string | undefined {
   if (isRateLimitErrorMessage(raw)) {

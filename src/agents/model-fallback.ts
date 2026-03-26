@@ -14,6 +14,7 @@ import {
 } from "./auth-profiles.js";
 import { DEFAULT_MODEL, DEFAULT_PROVIDER } from "./defaults.js";
 import {
+  classifyModelError,
   coerceToFailoverError,
   describeFailoverError,
   isFailoverError,
@@ -110,6 +111,89 @@ type ModelFallbackRunResult<T> = {
   model: string;
   attempts: FallbackAttempt[];
 };
+
+export function buildRecoverablePrimaryCooldownSignal(params: {
+  primaryProvider: string;
+  primaryModel: string;
+  fallbackProvider: string;
+  fallbackModel: string;
+  attempts: FallbackAttempt[];
+  at?: number;
+}): SessionModelRecoverySignal | undefined {
+  const fellBack =
+    params.primaryProvider !== params.fallbackProvider ||
+    params.primaryModel !== params.fallbackModel;
+  if (!fellBack) {
+    return undefined;
+  }
+
+  const primaryCooldownAttempts = params.attempts.filter(
+    (attempt) =>
+      attempt.provider === params.primaryProvider &&
+      attempt.model === params.primaryModel &&
+      attempt.reason === "rate_limit",
+  );
+  if (primaryCooldownAttempts.length === 0) {
+    return undefined;
+  }
+
+  const latestPrimaryCooldownAttempt =
+    primaryCooldownAttempts[primaryCooldownAttempts.length - 1] ?? null;
+  if (!latestPrimaryCooldownAttempt) {
+    return undefined;
+  }
+
+  return {
+    kind: "recoverable_primary_cooldown",
+    at: params.at ?? Date.now(),
+    primaryProvider: params.primaryProvider,
+    primaryModel: params.primaryModel,
+    fallbackProvider: params.fallbackProvider,
+    fallbackModel: params.fallbackModel,
+    primaryReason: "rate_limit",
+    primaryAttemptCount: primaryCooldownAttempts.length,
+    primaryError: latestPrimaryCooldownAttempt.error,
+  };
+}
+
+export function buildLatestModelFailureSignal(params: {
+  primaryProvider: string;
+  primaryModel: string;
+  finalProvider?: string;
+  finalModel?: string;
+  attempts?: FallbackAttempt[] | null;
+  at?: number;
+}): SessionModelFailureSignal | undefined {
+  const attempts = params.attempts ?? [];
+  const latestAttempt = attempts.at(-1);
+  if (!latestAttempt) {
+    return undefined;
+  }
+  const classification =
+    latestAttempt.classification ?? classifyModelError(latestAttempt.error) ?? undefined;
+  if (!classification) {
+    return undefined;
+  }
+  return {
+    kind: "model_failover",
+    at: params.at ?? Date.now(),
+    primaryProvider: params.primaryProvider,
+    primaryModel: params.primaryModel,
+    finalProvider: params.finalProvider,
+    finalModel: params.finalModel,
+    failedProvider: latestAttempt.provider,
+    failedModel: latestAttempt.model,
+    attemptCount: attempts.length,
+    normalizedClass: classification.class,
+    normalizedReason: classification.failoverReason,
+    cooldownDecision: classification.cooldownDecision,
+    fallbackEligible: classification.fallbackEligible,
+    rawStatus: classification.rawStatus ?? latestAttempt.status,
+    rawCode: classification.rawCode ?? latestAttempt.code,
+    rawType: classification.rawType,
+    rawMessage: classification.rawMessage,
+  };
+}
 
 function buildFallbackSuccess<T>(params: {
   result: T;
@@ -674,6 +758,7 @@ export async function runWithModelFallback<T>(params: {
         reason: described.reason ?? "unknown",
         status: described.status,
         code: described.code,
+        classification: described.classification,
       });
       logModelFallbackDecision({
         decision: "candidate_failed",

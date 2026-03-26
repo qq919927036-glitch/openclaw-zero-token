@@ -70,6 +70,8 @@ import {
 import {
   mergeSessionEntry,
   resolveAgentIdFromSessionKey,
+  type SessionModelFailureSignal,
+  type SessionModelRecoverySignal,
   type SessionEntry,
   updateSessionStore,
 } from "../config/sessions.js";

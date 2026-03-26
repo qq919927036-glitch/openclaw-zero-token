@@ -2,9 +2,10 @@ import { readErrorName } from "../infra/errors.js";
 import {
   classifyFailoverReason,
   classifyFailoverReasonFromHttpStatus,
+  classifyModelErrorMessage,
   isTimeoutErrorMessage,
-  type FailoverReason,
-} from "./pi-embedded-helpers.js";
+} from "./pi-embedded-helpers/errors.js";
+import type { FailoverReason, ModelErrorClassification } from "./pi-embedded-helpers/types.js";
 
 const ABORT_TIMEOUT_RE = /request was aborted|request aborted/i;
 
@@ -15,6 +16,7 @@ export class FailoverError extends Error {
   readonly profileId?: string;
   readonly status?: number;
   readonly code?: string;
+  readonly classification?: ModelErrorClassification;
 
   constructor(
     message: string,
@@ -25,6 +27,7 @@ export class FailoverError extends Error {
       profileId?: string;
       status?: number;
       code?: string;
+      classification?: ModelErrorClassification;
       cause?: unknown;
     },
   ) {
@@ -36,6 +39,7 @@ export class FailoverError extends Error {
     this.profileId = params.profileId;
     this.status = params.status;
     this.code = params.code;
+    this.classification = params.classification;
   }
 }
 
@@ -129,6 +133,150 @@ function hasTimeoutHint(err: unknown): boolean {
   return Boolean(message && isTimeoutErrorMessage(message));
 }
 
+export function classifyModelError(err: unknown): ModelErrorClassification | null {
+  if (isFailoverError(err)) {
+    return err.classification ?? classifyModelErrorMessage(err.message);
+  }
+
+  const message = getErrorMessage(err);
+  const status = getStatusCode(err);
+  const code = getErrorCode(err);
+  const normalizedCode = code?.toUpperCase();
+
+  if (status === 402) {
+    return {
+      class: "billing",
+      failoverReason: "billing",
+      rawMessage: message || "HTTP 402",
+      rawStatus: status,
+      rawCode: code,
+      evidence: "http_status",
+      cooldownDecision: "disable",
+      profileFailureReason: "billing",
+      fallbackEligible: true,
+    };
+  }
+  if (status === 429) {
+    return {
+      class: "rate_limit",
+      failoverReason: "rate_limit",
+      rawMessage: message || "HTTP 429",
+      rawStatus: status,
+      rawCode: code,
+      evidence: "http_status",
+      cooldownDecision: "cooldown",
+      profileFailureReason: "rate_limit",
+      fallbackEligible: true,
+    };
+  }
+  if (status === 401 || status === 403) {
+    return {
+      class: "auth",
+      failoverReason: "auth",
+      rawMessage: message || `HTTP ${status}`,
+      rawStatus: status,
+      rawCode: code,
+      evidence: "http_status",
+      cooldownDecision: "cooldown",
+      profileFailureReason: "auth",
+      fallbackEligible: true,
+    };
+  }
+  if (status === 408) {
+    return {
+      class: "timeout",
+      failoverReason: "timeout",
+      rawMessage: message || "HTTP 408",
+      rawStatus: status,
+      rawCode: code,
+      evidence: "http_status",
+      cooldownDecision: "cooldown",
+      profileFailureReason: "timeout",
+      fallbackEligible: true,
+    };
+  }
+  if (status === 400) {
+    return {
+      class: "format",
+      failoverReason: "format",
+      rawMessage: message || "HTTP 400",
+      rawStatus: status,
+      rawCode: code,
+      evidence: "http_status",
+      cooldownDecision: "none",
+      fallbackEligible: true,
+    };
+  }
+  if (status === 529 || status === 500 || status === 502 || status === 503) {
+    return (
+      classifyModelErrorMessage(`${status}${message ? ` ${message}` : ""}`) ?? {
+        class: status === 529 ? "overloaded" : "transport",
+        failoverReason: "timeout",
+        rawMessage: message || `HTTP ${status}`,
+        rawStatus: status,
+        rawCode: code,
+        evidence: "http_status",
+        cooldownDecision: "none",
+        fallbackEligible: true,
+      }
+    );
+  }
+
+  if (normalizedCode && TRANSPORT_ERROR_CODES.has(normalizedCode)) {
+    return {
+      class: "transport",
+      failoverReason: "timeout",
+      rawMessage: message || normalizedCode,
+      rawStatus: status,
+      rawCode: normalizedCode,
+      evidence: "error_code",
+      cooldownDecision: "none",
+      fallbackEligible: true,
+    };
+  }
+
+  if (normalizedCode === "ETIMEDOUT" || normalizedCode === "ESOCKETTIMEDOUT") {
+    return {
+      class: "timeout",
+      failoverReason: "timeout",
+      rawMessage: message || normalizedCode,
+      rawStatus: status,
+      rawCode: normalizedCode,
+      evidence: "error_code",
+      cooldownDecision: "cooldown",
+      profileFailureReason: "timeout",
+      fallbackEligible: true,
+    };
+  }
+
+  if (isTimeoutError(err)) {
+    return {
+      class: "timeout",
+      failoverReason: "timeout",
+      rawMessage: message || "timeout",
+      rawStatus: status,
+      rawCode: code,
+      evidence: "unknown",
+      cooldownDecision: "cooldown",
+      profileFailureReason: "timeout",
+      fallbackEligible: true,
+    };
+  }
+
+  if (!message) {
+    return null;
+  }
+  const fromMessage = classifyModelErrorMessage(message);
+  if (!fromMessage) {
+    return null;
+  }
+  return {
+    ...fromMessage,
+    rawStatus: fromMessage.rawStatus ?? status,
+    rawCode: fromMessage.rawCode ?? code,
+  };
+}
+
 export function isTimeoutError(err: unknown): boolean {
   if (hasTimeoutHint(err)) {
     return true;
@@ -190,21 +338,25 @@ export function describeFailoverError(err: unknown): {
   reason?: FailoverReason;
   status?: number;
   code?: string;
+  classification?: ModelErrorClassification;
 } {
   if (isFailoverError(err)) {
     return {
       message: err.message,
       reason: err.reason,
-      status: err.status,
-      code: err.code,
+      status: err.classification?.rawStatus ?? err.status,
+      code: err.classification?.rawCode ?? err.code,
+      classification: err.classification,
     };
   }
   const message = getErrorMessage(err) || String(err);
+  const classification = classifyModelError(err) ?? undefined;
   return {
     message,
-    reason: resolveFailoverReasonFromError(err) ?? undefined,
-    status: getStatusCode(err),
-    code: getErrorCode(err),
+    reason: classification?.failoverReason ?? undefined,
+    status: classification?.rawStatus ?? getStatusCode(err),
+    code: classification?.rawCode ?? getErrorCode(err),
+    classification,
   };
 }
 
@@ -219,22 +371,26 @@ export function coerceToFailoverError(
   if (isFailoverError(err)) {
     return err;
   }
-  const reason = resolveFailoverReasonFromError(err);
-  if (!reason) {
+  const classification = classifyModelError(err);
+  if (!classification) {
     return null;
   }
 
   const message = getErrorMessage(err) || String(err);
-  const status = getStatusCode(err) ?? resolveFailoverStatus(reason);
-  const code = getErrorCode(err);
+  const status =
+    classification.rawStatus ??
+    getStatusCode(err) ??
+    resolveFailoverStatus(classification.failoverReason);
+  const code = classification.rawCode ?? getErrorCode(err);
 
   return new FailoverError(message, {
-    reason,
+    reason: classification.failoverReason,
     provider: context?.provider,
     model: context?.model,
     profileId: context?.profileId,
     status,
     code,
+    classification,
     cause: err instanceof Error ? err : undefined,
   });
 }

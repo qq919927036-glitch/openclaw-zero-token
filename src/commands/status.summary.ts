@@ -22,6 +22,9 @@ import { parseAgentSessionKey } from "../routing/session-key.js";
 import { resolveLinkChannelContext } from "./status.link-channel.js";
 import type { HeartbeatStatus, SessionStatus, StatusSummary } from "./status.types.js";
 
+const MODEL_RECOVERY_RECENT_WINDOW_MS = 6 * 60 * 60 * 1000;
+const MODEL_FAILOVER_RECENT_WINDOW_MS = 6 * 60 * 60 * 1000;
+
 const buildFlags = (entry?: SessionEntry): string[] => {
   if (!entry) {
     return [];
@@ -184,6 +187,8 @@ export async function getStatusSummary(
           percentUsed: pct,
           model,
           contextTokens,
+          lastModelRecoverySignal: entry?.lastModelRecoverySignal,
+          lastModelFailureSignal: entry?.lastModelFailureSignal,
           flags: buildFlags(entry),
         } satisfies SessionStatus;
       })
@@ -208,6 +213,51 @@ export async function getStatusSummary(
     .toSorted((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
   const recent = allSessions.slice(0, 10);
   const totalSessions = allSessions.length;
+  const recentRecoveries = allSessions
+    .flatMap((session) => {
+      const signal = session.lastModelRecoverySignal;
+      if (!signal || signal.kind !== "recoverable_primary_cooldown") {
+        return [];
+      }
+      if (now - signal.at > MODEL_RECOVERY_RECENT_WINDOW_MS) {
+        return [];
+      }
+      return [
+        {
+          sessionKey: session.key,
+          agentId: session.agentId,
+          signal,
+        },
+      ];
+    })
+    .toSorted((a, b) => b.signal.at - a.signal.at);
+  const latestRecovery = recentRecoveries[0];
+  const recentModelFailovers = allSessions
+    .flatMap((session) => {
+      const signal = session.lastModelFailureSignal;
+      if (!signal) {
+        return [];
+      }
+      if (now - signal.at > MODEL_FAILOVER_RECENT_WINDOW_MS) {
+        return [];
+      }
+      return [
+        {
+          sessionKey: session.key,
+          agentId: session.agentId,
+          signal,
+        },
+      ];
+    })
+    .toSorted((a, b) => b.signal.at - a.signal.at);
+  const modelFailoverBuckets = new Map<string, number>();
+  for (const item of recentModelFailovers) {
+    modelFailoverBuckets.set(
+      item.signal.normalizedClass,
+      (modelFailoverBuckets.get(item.signal.normalizedClass) ?? 0) + 1,
+    );
+  }
+  const latestModelFailover = recentModelFailovers[0];
 
   const summary: StatusSummary = {
     linkChannel: linkContext
@@ -224,6 +274,51 @@ export async function getStatusSummary(
     },
     channelSummary,
     queuedSystemEvents,
+    modelRecovery: {
+      recentWindowMs: MODEL_RECOVERY_RECENT_WINDOW_MS,
+      recoverablePrimaryCooldownRecentCount: recentRecoveries.length,
+      latestRecoverablePrimaryCooldown: latestRecovery
+        ? {
+            at: latestRecovery.signal.at,
+            sessionKey: latestRecovery.sessionKey,
+            agentId: latestRecovery.agentId,
+            primaryRef: `${latestRecovery.signal.primaryProvider}/${latestRecovery.signal.primaryModel}`,
+            fallbackRef: `${latestRecovery.signal.fallbackProvider}/${latestRecovery.signal.fallbackModel}`,
+          }
+        : undefined,
+    },
+    modelFailover: {
+      recentWindowMs: MODEL_FAILOVER_RECENT_WINDOW_MS,
+      recentCount: recentModelFailovers.length,
+      byClass: Array.from(modelFailoverBuckets.entries())
+        .map(([key, count]) => ({ key, count }))
+        .toSorted((a, b) => {
+          if (b.count !== a.count) {
+            return b.count - a.count;
+          }
+          return a.key.localeCompare(b.key);
+        }) as StatusSummary["modelFailover"]["byClass"],
+      latest: latestModelFailover
+        ? {
+            at: latestModelFailover.signal.at,
+            sessionKey: latestModelFailover.sessionKey,
+            agentId: latestModelFailover.agentId,
+            normalizedClass: latestModelFailover.signal.normalizedClass,
+            normalizedReason: latestModelFailover.signal.normalizedReason,
+            cooldownDecision: latestModelFailover.signal.cooldownDecision,
+            fallbackEligible: latestModelFailover.signal.fallbackEligible,
+            rawStatus: latestModelFailover.signal.rawStatus,
+            rawCode: latestModelFailover.signal.rawCode,
+            rawType: latestModelFailover.signal.rawType,
+            primaryRef: `${latestModelFailover.signal.primaryProvider}/${latestModelFailover.signal.primaryModel}`,
+            failedRef: `${latestModelFailover.signal.failedProvider}/${latestModelFailover.signal.failedModel}`,
+            finalRef:
+              latestModelFailover.signal.finalProvider && latestModelFailover.signal.finalModel
+                ? `${latestModelFailover.signal.finalProvider}/${latestModelFailover.signal.finalModel}`
+                : undefined,
+          }
+        : undefined,
+    },
     sessions: {
       paths: Array.from(paths),
       count: totalSessions,
